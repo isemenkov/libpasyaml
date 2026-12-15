@@ -37,24 +37,19 @@ uses
 
 {$IFDEF FPC}
   {$PACKRECORDS C}
+  {$PACKENUM 4}
+{$ELSE}
+  {$MINENUMSIZE 4}
 {$ENDIF}
 
 const
-  {$IFDEF FPC}
-    {$IFDEF WINDOWS}
-      libYaml = 'libyaml.dll';
-    {$ENDIF}
-    {$IFDEF LINUX}
-      libYaml = 'libyaml.so';
-    {$ENDIF}
+  {$IF defined(MSWINDOWS)}
+    libYaml = 'libyaml.dll';
+  {$ELSEIF defined(DARWIN) or defined(MACOS)}
+    libYaml = 'libyaml.dylib';
   {$ELSE}
-    {$IFDEF MSWINDOWS OR defined(MSWINDOWS)}
-      libYaml = 'libyaml.dll';
-    {$ENDIF}
-    {$IFDEF LINUX}
-      libYaml = 'libyaml.so';
-    {$ENDIF}
-  {$ENDIF}
+    libYaml = 'libyaml.so';
+  {$IFEND}
 
   { The tag @c !!null with the only possible value: @c null. }
   YAML_NULL_TAG = 'tag:yaml.org,2002:null';
@@ -144,9 +139,9 @@ type
 
   { The pointer position. }
   yaml_mark_s = record
-    index : QWord;                   { The position index. }
-    line : QWord;                    { The position line. }
-    column : QWord;                  { The position column. }
+    index : SizeUInt;                   { The position index. }
+    line : SizeUInt;                    { The position line. }
+    column : SizeUInt;                  { The position column. }
   end;
   pyaml_mark_t = ^yaml_mark_t;
   yaml_mark_t = yaml_mark_s;
@@ -242,7 +237,7 @@ type
              { The scalar value. }
              value : pyaml_char_t;
              { The length of the scalar value. }
-             length : QWord;
+             length : SizeUInt;
              { The scalar style. }
              style : yaml_scalar_style_t;
            end;
@@ -333,7 +328,7 @@ type
            { The scalar value. }
            value : pyaml_char_t;
            { The length of the scalar value. }
-           length : QWord;
+           length : SizeUInt;
            { Is the tag optional for the plain style? }
            plain_implicit : Integer;
            { Is the tag optional for any non-plain style? }
@@ -406,7 +401,7 @@ type
              { The scalar value. }
              value : pyaml_char_t;
              { The length of the scalar value. }
-             length : QWord;
+             length : SizeUInt;
              { The scalar style. }
              style : yaml_scalar_style_t;
            end;
@@ -490,15 +485,15 @@ type
     @returns On success, the handler should return 1.  If the handler failed,
     the returned value should be 0. On EOF, the handler should set the
     @a size_read to 0 and return 1. }
-  pyaml_read_handler_t = ^yaml_read_handler_t;
-  yaml_read_handler_t = function (data : Pointer; buffer : PByte; size : QWord;
-    size_read : PQWord) : Integer of object;
+  yaml_read_handler_t = function (data : Pointer; buffer : PByte; size :
+    SizeUInt; size_read : PSizeUInt) : Integer; cdecl;
+  pyaml_read_handler_t = yaml_read_handler_t;
 
   { This structure holds information about a potential simple key. }
   yaml_simple_key_s = record
     possible : Integer;              { Is a simple key possible? }
     required : Integer;              { Is a simple key required? }
-    token_number : QWord;            { The number of the token. }
+    token_number : SizeUInt;            { The number of the token. }
     mark : yaml_mark_t;              { The position mark. }
   end;
   pyaml_simple_key_t = ^yaml_simple_key_t;
@@ -560,7 +555,7 @@ type
 
   { This structure holds aliases data. }
   yaml_alias_data_s = record
-    anchor : yaml_char_t;            { The anchor. }
+    anchor : pyaml_char_t;           { The anchor. }
     index : Integer;                 { The node id. }
     mark : yaml_mark_t;              { The anchor mark. }
   end;
@@ -574,7 +569,7 @@ type
   yaml_parser_s = record
     error : yaml_error_type_t;       { Error type. }
     problem : PChar;                 { Error description. }
-    problem_offset : QWord;        { The byte about which the problem occured. }
+    problem_offset : SizeUInt;        { The byte about which the problem occured. }
     problem_value : Integer;         { The problematic value (@c -1 is none). }
     problem_mark : yaml_mark_t;      { The problem position. }
     context : PChar;                 { The error context. }
@@ -602,10 +597,10 @@ type
     buffer : record
       buffer_start : pyaml_char_t;   { The beginning of the buffer. }
       buffer_end : pyaml_char_t;     { The end of the buffer. }
-      buffer_pointer : yaml_char_t;  { The current position of the buffer. }
+      buffer_pointer : pyaml_char_t; { The current position of the buffer. }
       last : pyaml_char_t;           { The last filled position of the buffer. }
     end;
-    unread : QWord;                  { The number of unread characters in the
+    unread : SizeUInt;                  { The number of unread characters in the
                                        buffer. }
     { The raw buffer. }
     raw_buffer : record
@@ -615,15 +610,15 @@ type
       last : PByte;                  { The last filled position of the buffer. }
     end;
     encoding : yaml_encoding_t;      { The input encoding. }
-    offset : QWord;                  { The offset of the current position (in
+    offset : SizeUInt;                  { The offset of the current position (in
                                        bytes). }
     mark : yaml_mark_t;              { The mark of the current position. }
     stream_start_produced : Integer; { Have we started to scan the input
                                        stream? }
     stream_end_produced : Integer;   { Have we reached the end of the input
                                        stream? }
-    flow_level : Integer;            { The number of unclosed '[' and '{}'
-                                       indicators. }
+    flow_level : Integer;            { The number of unclosed flow sequence
+                                       and flow mapping indicators. }
     { The tokens queue. }
     tokens : record
       token_start : pyaml_token_t;   { The beginning of the tokens queue. }
@@ -631,7 +626,7 @@ type
       token_head : pyaml_token_t;    { The head of the tokens queue. }
       token_tail : pyaml_token_t;    { The tail of the tokens queue. }
     end;
-    tokens_parsed : QWord;           { The number of tokens fetched from the
+    tokens_parsed : SizeUInt;           { The number of tokens fetched from the
                                        queue. }
     token_available : Integer;       { Does the tokens queue contain a token
                                        ready for dequeueing. }
@@ -697,9 +692,9 @@ type
 
     @returns On success, the handler should return 1.  If the handler failed,
     the returned value should be 0. }
-  pyaml_write_handler_t = ^yaml_write_handler_t;
-  yaml_write_handler_t = function (data : Pointer; buffer : PByte; size: QWord)
-    : Integer of object;
+  yaml_write_handler_t = function (data : Pointer; buffer : PByte; size :
+    SizeUInt) : Integer; cdecl;
+  pyaml_write_handler_t = yaml_write_handler_t;
 
   { The emitter states. }
   yaml_emitter_state_e = (
@@ -766,8 +761,8 @@ type
       { String output data. }
       1 : (string_output : record
              buffer : PChar;           { The buffer pointer. }
-             size : QWord;             { The buffer size. }
-             size_written : PQWord;    { The number of written bytes. }
+             size : SizeUInt;             { The buffer size. }
+             size_written : PSizeUInt;    { The number of written bytes. }
            end;
           );
       { File output data. }
@@ -845,22 +840,22 @@ type
     { Anchor analysis. }
     anchor_data : record
       anchor : pyaml_char_t;         { The anchor value. }
-      anchor_length : QWord;         { The anchor length. }
+      anchor_length : SizeUInt;         { The anchor length. }
       anchor_alias : Integer;        { Is it an alias? }
     end;
 
     { Tag analysis. }
     tag_data : record
       handle : pyaml_char_t;         { The tag handle. }
-      handle_length : QWord;         { The tag handle length. }
+      handle_length : SizeUInt;         { The tag handle length. }
       suffix : pyaml_char_t;         { The tag suffix. }
-      suffix_length : QWord;         { The tag suffix length. }
+      suffix_length : SizeUInt;         { The tag suffix length. }
     end;
 
     { Scalar analysis. }
     scalar_data : record
       value : pyaml_char_t;          { The scalar value. }
-      length : QWord;                { The scalar length. }
+      length : SizeUInt;                { The scalar length. }
       multiline : Integer;           { Does the scalar contain line breaks? }
       flow_plain_allowed : Integer;  { Can the scalar be expessed in the flow
                                        plain style? }
@@ -1187,7 +1182,7 @@ procedure yaml_parser_delete (parser : pyaml_parser_t); cdecl; external libYaml;
   @param[in]       input   A source data.
   @param[in]       size    The length of the source data in bytes. }
 procedure yaml_parser_set_input_string (parser : pyaml_parser_t; input :
-  PByte; size : QWord); cdecl; external libYaml;
+  PByte; size : SizeUInt); cdecl; external libYaml;
 
 { Set a file input.
 
@@ -1309,7 +1304,7 @@ procedure yaml_emitter_delete (emitter : pyaml_emitter_t); cdecl;
   @param[in]       size_written    The pointer to save the number of written
                                    bytes. }
 procedure yaml_emitter_set_output_string (emitter : pyaml_emitter_t;
-  output : PByte; size : QWord; size_written : PQword); cdecl; external libYaml;
+  output : PByte; size : SizeUInt; size_written : PSizeUInt); cdecl; external libYaml;
 
 { Set a file output.
 

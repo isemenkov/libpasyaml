@@ -7,7 +7,6 @@
       <MainUnit Value="0"/>
       <Title Value="libpasyaml_testproject"/>
       <ResourceType Value="res"/>
-      <UseXPManifest Value="True"/>
       <Icon Value="0"/>
     </General>
     <BuildModes Count="1">
@@ -21,18 +20,12 @@
       <FormatVersion Value="2"/>
       <Modes Count="0"/>
     </RunParams>
-    <RequiredPackages Count="3">
+    <RequiredPackages Count="1">
       <Item1>
-        <PackageName Value="fpcunittestrunner"/>
-      </Item1>
-      <Item2>
-        <PackageName Value="LCL"/>
-      </Item2>
-      <Item3>
         <PackageName Value="FCL"/>
-      </Item3>
+      </Item1>
     </RequiredPackages>
-    <Units Count="13">
+    <Units Count="11">
       <Unit0>
         <Filename Value="libpasyaml_testproject.lpr"/>
         <IsPartOfProject Value="True"/>
@@ -42,19 +35,19 @@
         <IsPartOfProject Value="True"/>
       </Unit1>
       <Unit2>
-        <Filename Value="../source/libpasyaml.pas"/>
+        <Filename Value="testcase_regressions.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit2>
       <Unit3>
-        <Filename Value="../source/pasyaml.pas"/>
+        <Filename Value="testhelpers.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit3>
       <Unit4>
-        <Filename Value="../pascalutils/source/utils.optional.pas"/>
+        <Filename Value="../source/libpasyaml.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit4>
       <Unit5>
-        <Filename Value="../pascalutils/source/utils.result.pas"/>
+        <Filename Value="../source/pasyaml.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit5>
       <Unit6>
@@ -62,11 +55,11 @@
         <IsPartOfProject Value="True"/>
       </Unit6>
       <Unit7>
-        <Filename Value="../pascalutils/source/utils.datasize.pas"/>
+        <Filename Value="../pascalutils/source/utils.enumerate.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit7>
       <Unit8>
-        <Filename Value="../pascalutils/source/utils.timeinterval.pas"/>
+        <Filename Value="../pascalutils/source/utils.pair.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit8>
       <Unit9>
@@ -77,14 +70,6 @@
         <Filename Value="../libpasc-algorithms/source/container.avltree.pas"/>
         <IsPartOfProject Value="True"/>
       </Unit10>
-      <Unit11>
-        <Filename Value="../libpasc-algorithms/source/container.hashtable.pas"/>
-        <IsPartOfProject Value="True"/>
-      </Unit11>
-      <Unit12>
-        <Filename Value="../libpasc-algorithms/source/container.list.pas"/>
-        <IsPartOfProject Value="True"/>
-      </Unit12>
     </Units>
   </ProjectOptions>
   <CompilerOptions>
@@ -97,12 +82,19 @@
       <OtherUnitFiles Value="../source;../pascalutils/source;../libpasc-algorithms/source"/>
       <UnitOutputDirectory Value="lib/$(TargetCPU)-$(TargetOS)"/>
     </SearchPaths>
+    <CodeGeneration>
+      <Checks>
+        <IOChecks Value="True"/>
+        <RangeChecks Value="True"/>
+        <OverflowChecks Value="True"/>
+        <StackChecks Value="True"/>
+      </Checks>
+    </CodeGeneration>
     <Linking>
-      <Options>
-        <Win32>
-          <GraphicApplication Value="True"/>
-        </Win32>
-      </Options>
+      <Debugging>
+        <DebugInfoType Value="dsDwarf3"/>
+        <UseHeaptrc Value="True"/>
+      </Debugging>
     </Linking>
   </CompilerOptions>
   <Debugging>

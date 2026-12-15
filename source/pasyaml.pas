@@ -30,236 +30,128 @@ unit pasyaml;
   {$mode objfpc}{$H+}
 {$ENDIF}
 
-{$IFOPT D+}
-  {$DEFINE DEBUG}
-{$ENDIF}
-
 interface
 
 uses
-  Classes, SysUtils, libpasyaml, dateutils, utils.result, container.list, 
+  SysUtils, DateUtils, Math, libpasyaml, container.arraylist,
   container.avltree, utils.functor;
 
 type
+  { Raised by TYamlFile.Parse when the document is not valid YAML. Line and
+    Column are 1-based. }
+  EYamlParseError = class(Exception)
+  private
+    FLine : SizeUInt;
+    FColumn : SizeUInt;
+  public
+    constructor Create (const AMessage : String; ALine, AColumn : SizeUInt);
+
+    property Line : SizeUInt read FLine;
+    property Column : SizeUInt read FColumn;
+  end;
+
   { Configuration YAML file }
   TYamlFile = class
   public
     type
       { Forward declarations }
       TOptionReader = class;
-  protected
-    { Return value by key }
-    function GetValue (AKey : String) : TOptionReader;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-  public
-    constructor Create (APathKeyDelimiter : String = '.');
-    destructor Destroy; override;
-
-    { Parse YAML configuration from string }
-    procedure Parse (ConfigString : String);
-
-    { Return option value by path }
-    property Value [AKey : String] : TOptionReader read GetValue;
   private
-    const
-      ERROR_OK                                                           = 1;
-
-    type    
+    type
       { Config document elements types }
       TItemValueType = (
         TYPE_NONE,
         TYPE_MAP,
-        TYPE_MAP_KEY,
-        TYPE_MAP_VALUE,
         TYPE_SEQUENCE,
-        TYPE_SEQUENCE_ENTRY,
-        TYPE_ANCHOR,
-        TYPE_ALIAS,
-        TYPE_SCALAR,
-        TYPE_END_BLOCK
+        TYPE_SCALAR
       );
 
-      PItemValue = ^TItemValue;
-
-      { PItemValue compare functor }  
-      TItemValueCompareFunctor =
-        class(specialize TBinaryFunctor<PItemValue, Integer>)
-      public
-        function Call(AValue1, AValue2 : PItemValue) : Integer; override;
-      end;
-
       { TOptionReader compare functor }
-      TOptionReaderCompareFunctor = 
-        class(specialize TBinaryFunctor<TOptionReader, Integer>)
+      TOptionReaderCompareFunctor = class
+        ({$IFDEF FPC}specialize{$ENDIF} TBinaryFunctor<TOptionReader, Integer>)
       public
-        function Call(AValue1, AValue2 : TOptionReader) : Integer; override;
-      end;
-      
-      TItemsMap = class(specialize TAvlTree<String, TOptionReader,
-        TCompareFunctorString>);
-      TItemsList = class(specialize TList<TOptionReader, 
-        TOptionReaderCompareFunctor>);
-
-      { Config document element }
-      TItemValue = record
-        ValueType : TYamlFile.TItemValueType;
-        case Byte of
-          TYPE_MAP :            (Map : TItemsMap);
-          TYPE_MAP_KEY :        (Key : PChar);
-          TYPE_MAP_VALUE :      (Value : PChar);
-          TYPE_SEQUENCE :       (Sequence : TItemsList);
-          TYPE_SEQUENCE_ENTRY : (SequenceEntry : PChar);
-          TYPE_ANCHOR :         (Anchor : PChar);
-          TYPE_ALIAS :          (AliasName : PChar);
-          TYPE_SCALAR :         (Scalar : PChar);
+        function Call (AValue1, AValue2 : TOptionReader) : Integer; override;
       end;
 
-      { Bidirectional list and stack class }
-      TItemsSequence = class
-      public
-        constructor Create;
-        destructor Destroy; override;
-
-        { Get front element value }
-        function  Front : PItemValue; overload;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-        function  Front (ALevel : Cardinal) : PItemValue; overload;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Add new element to front }
-        procedure FrontPush (AItem : PItemValue);
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-        procedure FrontPush (AItem : TYamlFile.TOptionReader);
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Take element from front side }
-        function  FrontPop : PItemValue;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Get back element value }
-        function  Back : PItemValue; overload;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-        function  Back (ALevel : Cardinal) : PItemValue; overload;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Add new element to back }
-        procedure BackPush (AItem : PItemValue);
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-        procedure BackPush (AItem : TYamlFile.TOptionReader);
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Take element from back side }
-        function  BackPop : PItemValue;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Add element to stack }
-        procedure Push (AItem : PItemValue);
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-        procedure Push (AItem : TYamlFile.TOptionReader);
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Get stack's top element value }
-        function Top : PItemValue;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-
-        { Take element from stack }
-        function Pop : PItemValue;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
-      private
-        type
-          TItemsList = specialize TList<PItemValue, TItemValueCompareFunctor>;
-        var
-          FList : TItemsList;
-      end;
-
-    var
-      FParser : yaml_parser_t;
-      FRoot : TOptionReader;
-      FPathKeyDelimiter : String;
+      TItemsMap = {$IFDEF FPC}specialize{$ENDIF} TAvlTree<String,
+        TOptionReader, TCompareFunctorString>;
+      TItemsList = {$IFDEF FPC}specialize{$ENDIF} TArrayList<TOptionReader,
+        TOptionReaderCompareFunctor>;
   public
     type
-      { Reader for configuration option }
+      { Reader for configuration option. Readers are owned by the TYamlFile
+        that created them and stay valid until the next Parse call or until
+        the file is freed. }
       TOptionReader = class
       public
         type
           { Sequence type enumerator }
           TSequenceEnumerator = class
-          protected
-            FOption : PItemValue;
-            FCount : Integer;
-            FPosition : Cardinal;
-            FPathKeyDelimiter : String;
+          private
+            FOption : TOptionReader;
+            FPosition : Integer;
 
             function GetCurrent : TOptionReader;
-              {$IFNDEF DEBUG}inline;{$ENDIF}
           public
-            constructor Create (AOption : PItemValue; APathKeyDelimiter : 
-              String = '.');
+            constructor Create (AOption : TOptionReader);
             function MoveNext : Boolean;
-              {$IFNDEF DEBUG}inline;{$ENDIF}
             function GetEnumerator : TSequenceEnumerator;
-              {$IFNDEF DEBUG}inline;{$ENDIF}
             property Current : TOptionReader read GetCurrent;
           end;
       protected
-        { Parse option path }
-        function ParsePath (APath : String) : TOptionReader; 
-          {$IFNDEF DEBUG}inline;{$ENDIF}
+        { Find element by path, return nil if it not exists }
+        function Lookup (const APath : String) : TOptionReader;
+
+        { Find direct child element by map key or sequence index }
+        function Child (const AKey : String) : TOptionReader;
 
         function GetValue (AKey : String) : TOptionReader;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
         function ParseDateTime (AValue : String) : TDateTime;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
       public
         constructor Create (APathKeyDelimiter : String = '.');
-        constructor Create (AValue : PItemValue; APathKeyDelimiter : String =
-          '.');
         destructor Destroy; override;
 
         { Return TRUE if element is Map type }
         function IsMap : Boolean;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return TRUE if element is Sequence type }
         function IsSequence : Boolean;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return TRUE if element is Scalar type }
         function IsScalar : Boolean;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
-        { Return element's value as String type }
+        { Return element's value as String type, empty string for non scalar
+          elements }
         function AsString : String;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return element's value as Integer type }
         function AsInteger : Integer;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return element's value as Float type }
         function AsFloat : Double;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return element's value as TDate type }
         function AsDate : TDate;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return element's value as TTime type }
         function AsTime : TTime;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
-        { Return element's value as TDateTime type }
+        { Return element's value as TDateTime type. A timestamp with a time
+          zone is converted to UTC }
         function AsDateTime : TDateTime;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
         { Return element's value as Sequence enumerator }
         function AsSequence : TSequenceEnumerator;
-          {$IFNDEF DEBUG}inline;{$ENDIF}
 
-        { Return option value by path }
+        { Return option value by path. Missing element returns an empty
+          reader, neither map, sequence nor scalar }
         property Value [AKey : String] : TOptionReader read GetValue;
       private
-        FValue : TItemValue;
+        FValueType : TItemValueType;
+        FScalar : String;
+        FMap : TItemsMap;
+        FSequence : TItemsList;
+        FNone : TOptionReader;
         FPathKeyDelimiter : String;
       end;
 
@@ -268,199 +160,394 @@ type
       public
         constructor Create;
       end;
+  protected
+    { Return value by key }
+    function GetValue (AKey : String) : TOptionReader;
+
+    { Create new element owned by the file }
+    function CreateNode (AValueType : TItemValueType) : TOptionReader;
+
+    { Free all document elements }
+    procedure Clear;
   public
+    constructor Create (APathKeyDelimiter : String = '.');
+    destructor Destroy; override;
+
+    { Parse YAML configuration from string. Only the first document of the
+      stream is loaded. Raises EYamlParseError on invalid YAML, the file is
+      empty after an error }
+    procedure Parse (ConfigString : String);
+
     { Return TRUE if root element is Map type }
     function IsMap : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
 
     { Return TRUE if root element is Sequence type }
     function IsSequence : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
 
     { Return root element's value as Sequence enumerator }
     function AsSequence : TOptionReader.TSequenceEnumerator;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
+
+    { Return option value by path }
+    property Value [AKey : String] : TOptionReader read GetValue;
+  private
+    FPathKeyDelimiter : String;
+    FNodes : TItemsList;
+    FNone : TOptionReader;
+    FRoot : TOptionReader;
   end;
 
 implementation
 
-{ TYamlFile.TItemValueCompareFunctor }
+type
+  { Build TYamlFile elements from libyaml parser events }
+  TYamlBuilder = class
+  private
+    const
+      ERROR_OK                                                           = 1;
+      MAX_DEPTH                                                          = 512;
+      MERGE_KEY                                                          = '<<';
 
-function TYamlFile.TItemValueCompareFunctor.Call(AValue1, AValue2 : PItemValue) 
-  : Integer;
+    type
+      TAnchorsMap = {$IFDEF FPC}specialize{$ENDIF} TAvlTree<String,
+        TYamlFile.TOptionReader, TCompareFunctorString>;
+      TReaderArray = array of TYamlFile.TOptionReader;
+  private
+    FFile : TYamlFile;
+    FParser : yaml_parser_t;
+    FAnchors : TAnchorsMap;
+    FDepth : Integer;
+
+    procedure RaiseParserError;
+    procedure RaiseMarkError (const AMark : yaml_mark_t; const AMessage :
+      String);
+    procedure NextEvent (out AEvent : yaml_event_t);
+    procedure ExpectEvent (AEventType : yaml_event_type_t; const AName :
+      String);
+    procedure RegisterAnchor (AAnchor : pyaml_char_t; ANode :
+      TYamlFile.TOptionReader);
+    function ParseNode (const AEvent : yaml_event_t) : TYamlFile.TOptionReader;
+    procedure ParseSequence (ANode : TYamlFile.TOptionReader);
+    procedure ParseMapping (ANode : TYamlFile.TOptionReader);
+    procedure MergeMapping (ANode : TYamlFile.TOptionReader; const ASources :
+      TReaderArray);
+  public
+    constructor Create (AFile : TYamlFile);
+    destructor Destroy; override;
+
+    { Parse AConfig and return the root element of the first document }
+    function Build (const AConfig : String) : TYamlFile.TOptionReader;
+  end;
+
+var
+  YamlFormatSettings : TFormatSettings;
+
+function CharToString (AValue : pyaml_char_t) : String;
 begin
-  if (AValue1 = nil) or (AValue2 = nil) or (AValue1^.ValueType < 
-    AValue2^.ValueType) then
+  if AValue = nil then
+    Exit('');
+  Result := String(PAnsiChar(AValue));
+end;
+
+{ EYamlParseError }
+
+constructor EYamlParseError.Create (const AMessage : String; ALine, AColumn :
+  SizeUInt);
+begin
+  inherited CreateFmt('%s at line %d, column %d', [AMessage, ALine, AColumn]);
+  FLine := ALine;
+  FColumn := AColumn;
+end;
+
+{ TYamlBuilder }
+
+constructor TYamlBuilder.Create (AFile : TYamlFile);
+begin
+  FFile := AFile;
+  FAnchors := TAnchorsMap.Create;
+  FDepth := 0;
+end;
+
+destructor TYamlBuilder.Destroy;
+begin
+  FreeAndNil(FAnchors);
+  inherited Destroy;
+end;
+
+procedure TYamlBuilder.RaiseParserError;
+var
+  Message : String;
+  Mark : yaml_mark_t;
+begin
+  if FParser.error = YAML_MEMORY_ERROR then
+    raise EOutOfMemory.Create('libyaml: cannot allocate memory');
+
+  Message := CharToString(pyaml_char_t(FParser.problem));
+  if Message = '' then
+    Message := 'invalid YAML';
+  if FParser.context <> nil then
+    Message := CharToString(pyaml_char_t(FParser.context)) + ' ' + Message;
+
+  if FParser.error = YAML_READER_ERROR then
   begin
-    Result := -1;
-  end else if AValue2^.ValueType < AValue1^.ValueType then
-  begin
-    Result := 1;
+    FillChar(Mark, SizeOf(Mark), 0);
+    Mark.index := FParser.problem_offset;
   end else
+    Mark := FParser.problem_mark;
+
+  RaiseMarkError(Mark, Message);
+end;
+
+procedure TYamlBuilder.RaiseMarkError (const AMark : yaml_mark_t;
+  const AMessage : String);
+begin
+  raise EYamlParseError.Create(AMessage, AMark.line + 1, AMark.column + 1);
+end;
+
+procedure TYamlBuilder.NextEvent (out AEvent : yaml_event_t);
+begin
+  if yaml_parser_parse(@FParser, @AEvent) <> ERROR_OK then
+    RaiseParserError;
+end;
+
+procedure TYamlBuilder.ExpectEvent (AEventType : yaml_event_type_t;
+  const AName : String);
+var
+  Event : yaml_event_t;
+begin
+  NextEvent(Event);
+  try
+    if Event.event_type <> AEventType then
+      RaiseMarkError(Event.start_mark, 'expected ' + AName);
+  finally
+    yaml_event_delete(@Event);
+  end;
+end;
+
+procedure TYamlBuilder.RegisterAnchor (AAnchor : pyaml_char_t; ANode :
+  TYamlFile.TOptionReader);
+begin
+  if AAnchor <> nil then
+    FAnchors.Insert(CharToString(AAnchor), ANode);
+end;
+
+function TYamlBuilder.ParseNode (const AEvent : yaml_event_t) :
+  TYamlFile.TOptionReader;
+var
+  Anchor : String;
+begin
+  Result := nil;
+  Inc(FDepth);
+  try
+    if FDepth > MAX_DEPTH then
+      RaiseMarkError(AEvent.start_mark, 'maximum nesting depth exceeded');
+
+    case AEvent.event_type of
+      YAML_ALIAS_EVENT :
+        begin
+          Anchor := CharToString(AEvent.data.alias_param.anchor);
+          Result := FAnchors.SearchDefault(Anchor, nil);
+          if Result = nil then
+            RaiseMarkError(AEvent.start_mark, 'unknown alias "' + Anchor +
+              '"');
+        end;
+      YAML_SCALAR_EVENT :
+        begin
+          Result := FFile.CreateNode(TYPE_SCALAR);
+          SetString(Result.FScalar, PAnsiChar(AEvent.data.scalar.value),
+            AEvent.data.scalar.length);
+          RegisterAnchor(AEvent.data.scalar.anchor, Result);
+        end;
+      YAML_SEQUENCE_START_EVENT :
+        begin
+          Result := FFile.CreateNode(TYPE_SEQUENCE);
+          RegisterAnchor(AEvent.data.sequence_start.anchor, Result);
+          ParseSequence(Result);
+        end;
+      YAML_MAPPING_START_EVENT :
+        begin
+          Result := FFile.CreateNode(TYPE_MAP);
+          RegisterAnchor(AEvent.data.mapping_start.anchor, Result);
+          ParseMapping(Result);
+        end;
+    else
+      RaiseMarkError(AEvent.start_mark, 'unexpected YAML event');
+    end;
+  finally
+    Dec(FDepth);
+  end;
+end;
+
+procedure TYamlBuilder.ParseSequence (ANode : TYamlFile.TOptionReader);
+var
+  Event : yaml_event_t;
+begin
+  repeat
+    NextEvent(Event);
+    try
+      if Event.event_type = YAML_SEQUENCE_END_EVENT then
+        Break;
+      ANode.FSequence.Append(ParseNode(Event));
+    finally
+      yaml_event_delete(@Event);
+    end;
+  until False;
+end;
+
+procedure TYamlBuilder.ParseMapping (ANode : TYamlFile.TOptionReader);
+var
+  Event : yaml_event_t;
+  Key, Value : TYamlFile.TOptionReader;
+  KeyMark : yaml_mark_t;
+  IsMergeKey : Boolean;
+  Sources : TReaderArray;
+  Index : Integer;
+begin
+  Sources := nil;
+  repeat
+    NextEvent(Event);
+    try
+      if Event.event_type = YAML_MAPPING_END_EVENT then
+        Break;
+      KeyMark := Event.start_mark;
+      IsMergeKey := (Event.event_type = YAML_SCALAR_EVENT) and
+        (Event.data.scalar.style = YAML_PLAIN_SCALAR_STYLE);
+      Key := ParseNode(Event);
+    finally
+      yaml_event_delete(@Event);
+    end;
+
+    if not Key.IsScalar then
+      RaiseMarkError(KeyMark, 'only scalar mapping keys are supported');
+    IsMergeKey := IsMergeKey and (Key.FScalar = MERGE_KEY);
+
+    NextEvent(Event);
+    try
+      Value := ParseNode(Event);
+    finally
+      yaml_event_delete(@Event);
+    end;
+
+    if IsMergeKey and Value.IsMap then
+    begin
+      SetLength(Sources, Length(Sources) + 1);
+      Sources[High(Sources)] := Value;
+    end else if IsMergeKey and Value.IsSequence then
+    begin
+      for Index := 0 to Value.FSequence.Length - 1 do
+      begin
+        if not Value.FSequence.Value[Index].IsMap then
+          RaiseMarkError(KeyMark, 'merge key value must be a mapping or ' +
+            'a sequence of mappings');
+        SetLength(Sources, Length(Sources) + 1);
+        Sources[High(Sources)] := Value.FSequence.Value[Index];
+      end;
+    end else
+      ANode.FMap.Insert(Key.FScalar, Value);
+  until False;
+
+  MergeMapping(ANode, Sources);
+end;
+
+procedure TYamlBuilder.MergeMapping (ANode : TYamlFile.TOptionReader;
+  const ASources : TReaderArray);
+var
+  Index : Integer;
+  Iterator : TYamlFile.TItemsMap.TIterator;
+begin
+  for Index := 0 to High(ASources) do
   begin
-    Result := 0;
+    if ASources[Index] = ANode then
+      Continue;
+
+    Iterator := ASources[Index].FMap.FirstEntry;
+    try
+      while Iterator.HasValue do
+      begin
+        if ANode.FMap.SearchDefault(Iterator.Key, nil) = nil then
+          ANode.FMap.Insert(Iterator.Key, Iterator.Value);
+        Iterator.Advance;
+      end;
+    finally
+      FreeAndNil(Iterator);
+    end;
+  end;
+end;
+
+function TYamlBuilder.Build (const AConfig : String) : TYamlFile.TOptionReader;
+var
+  Event : yaml_event_t;
+begin
+  Result := FFile.FNone;
+
+  if yaml_parser_initialize(@FParser) <> ERROR_OK then
+    raise EOutOfMemory.Create('libyaml: cannot initialize parser');
+  try
+    yaml_parser_set_input_string(@FParser, PByte(PAnsiChar(AConfig)),
+      Length(AConfig));
+
+    ExpectEvent(YAML_STREAM_START_EVENT, 'stream start');
+
+    NextEvent(Event);
+    try
+      if Event.event_type = YAML_STREAM_END_EVENT then
+        Exit;
+      if Event.event_type <> YAML_DOCUMENT_START_EVENT then
+        RaiseMarkError(Event.start_mark, 'expected document start');
+    finally
+      yaml_event_delete(@Event);
+    end;
+
+    NextEvent(Event);
+    try
+      Result := ParseNode(Event);
+    finally
+      yaml_event_delete(@Event);
+    end;
+
+    ExpectEvent(YAML_DOCUMENT_END_EVENT, 'document end');
+  finally
+    yaml_parser_delete(@FParser);
   end;
 end;
 
 { TYamlFile.TOptionReaderCompareFunctor }
 
-function TYamlFile.TOptionReaderCompareFunctor.Call(AValue1, AValue2 : 
+function TYamlFile.TOptionReaderCompareFunctor.Call (AValue1, AValue2 :
   TOptionReader) : Integer;
 begin
-  if AValue1.FValue.ValueType < AValue2.FValue.ValueType then
-  begin
-    Result := -1;
-  end else if AValue2.FValue.ValueType < AValue1.FValue.ValueType then
-  begin
-    Result := 1;
-  end else
-  begin
+  if PtrUInt(AValue1) < PtrUInt(AValue2) then
+    Result := -1
+  else if PtrUInt(AValue1) > PtrUInt(AValue2) then
+    Result := 1
+  else
     Result := 0;
-  end;
-end;
-
-{ TYamlFile.TItemsSequence }
-
-constructor TYamlFile.TItemsSequence.Create;
-begin
-  FList := TItemsList.Create;
-end;
-
-destructor TYamlFile.TItemsSequence.Destroy;
-begin
-  FreeAndNil(FList);
-
-  inherited Destroy;
-end;
-
-function TYamlFile.TItemsSequence.Front : PItemValue;
-begin
-  Result := FList.FirstEntry.Value;
-end;
-
-function TYamlFile.TItemsSequence.Front (ALevel : Cardinal) : PItemValue;
-begin
-  if FList.Length > ALevel then
-  begin
-    Result := FList.NthEntry(ALevel).Value;
-  end else
-    Result := nil;
-end;
-
-procedure TYamlFile.TItemsSequence.FrontPush (AItem : PItemValue);
-begin
-  FList.Prepend(AItem);
-end;
-
-procedure TYamlFile.TItemsSequence.FrontPush (AItem : TYamlFile.TOptionReader);
-begin
-  FrontPush(@AItem.FValue);
-end;
-
-function TYamlFile.TItemsSequence.FrontPop : PItemValue;
-begin
-  if FList.Length > 0 then
-  begin
-    Result := FList.FirstEntry.Value;
-    FList.FirstEntry.Remove;
-  end else
-  begin
-    Result := nil;
-  end;
-end;
-
-function TYamlFile.TItemsSequence.Back : PItemValue;
-begin
-  Result := FList.LastEntry.Value;
-end;
-
-function TYamlFile.TItemsSequence.Back (ALevel : Cardinal) : PItemValue;
-begin
-  if (FList.Length - ALevel) > 0 then
-  begin
-    Result := FList.NthEntry(FList.Length - ALevel - 1).Value;
-  end else
-    Result := nil;
-end;
-
-procedure TYamlFile.TItemsSequence.BackPush (AItem : PItemValue);
-begin
-  FList.Append(AItem);
-end;
-
-procedure TYamlFile.TItemsSequence.BackPush (AItem : TYamlFile.TOptionReader);
-begin
-  BackPush(@AItem.FValue);
-end;
-
-function TYamlFile.TItemsSequence.BackPop : PItemValue;
-begin
-  if FList.Length > 0 then
-  begin
-    Result := FList.LastEntry.Value;
-    FList.LastEntry.Remove;
-  end else
-  begin
-    Result := nil;
-  end;
-end;
-
-procedure TYamlFile.TItemsSequence.Push (AItem : PItemValue);
-begin
-  BackPush(AItem);
-end;
-
-procedure TYamlFile.TItemsSequence.Push (AItem : TYamlFile.TOptionReader);
-begin
-  BackPush(AItem);
-end;
-
-function TYamlFile.TItemsSequence.Top : PItemValue;
-begin
-  Result := Back;
-end;
-
-function TYamlFile.TItemsSequence.Pop : PItemValue;
-begin
-  Result := BackPop;
 end;
 
 { TYamlFile.TOptionReader.TSequenceEnumerator }
 
 constructor TYamlFile.TOptionReader.TSequenceEnumerator.Create (AOption :
-  PItemValue; APathKeyDelimiter : String);
+  TOptionReader);
 begin
   FOption := AOption;
-  FPosition := 0;
-  FPathKeyDelimiter := APathKeyDelimiter;
-
-  if (FOption = nil) or (AOption^.ValueType <> TYPE_SEQUENCE) then
-    FCount := 0
-  else
-    FCount := FOption^.Sequence.Length;
+  FPosition := -1;
 end;
 
 function TYamlFile.TOptionReader.TSequenceEnumerator.GetCurrent : TOptionReader;
 begin
-  if FOption = nil then
-  begin
-    Result := TOptionReader.Create(FOption, FPathKeyDelimiter);
-    Exit;
-  end;
-
-  Result := 
-    TOptionReader.Create(@FOption^.Sequence.NthEntry(FPosition).Value.FValue,
-    FPathKeyDelimiter);
-  Inc(FPosition);
+  Result := FOption.FSequence.Value[FPosition];
 end;
 
 function TYamlFile.TOptionReader.TSequenceEnumerator.MoveNext : Boolean;
 begin
-  Result := FPosition < FCount;
+  if (FOption = nil) or (FOption.FValueType <> TYPE_SEQUENCE) then
+    Exit(False);
+
+  Inc(FPosition);
+  Result := FPosition < FOption.FSequence.Length;
 end;
 
 function TYamlFile.TOptionReader.TSequenceEnumerator.GetEnumerator :
-  TYamlFile.TOptionReader.TSequenceEnumerator;
+  TSequenceEnumerator;
 begin
   Result := Self;
 end;
@@ -469,143 +556,273 @@ end;
 
 constructor TYamlFile.TOptionReader.Create (APathKeyDelimiter : String);
 begin
-  FValue.ValueType := TYPE_NONE;
+  FValueType := TYPE_NONE;
   FPathKeyDelimiter := APathKeyDelimiter;
-end;
-
-constructor TYamlFile.TOptionReader.Create (AValue : PItemValue; 
-  APathKeyDelimiter : String);
-begin
-  FValue := AValue^;
-  FPathKeyDelimiter := APathKeyDelimiter;
+  FNone := nil;
+  FMap := nil;
+  FSequence := nil;
 end;
 
 destructor TYamlFile.TOptionReader.Destroy;
 begin
-  case FValue.ValueType of
-    TYPE_MAP :
-      begin
-        FreeAndNil(FValue.Map);
-      end;
-    TYPE_SEQUENCE :
-      begin
-        FreeAndNil(FValue.Sequence);
-      end;
-  end;
-
+  FreeAndNil(FMap);
+  FreeAndNil(FSequence);
   inherited Destroy;
 end;
 
-function TYamlFile.TOptionReader.ParsePath (APath : String) : TOptionReader;
+function TYamlFile.TOptionReader.Child (const AKey : String) : TOptionReader;
 var
-  Key : String;
-  StartPos, DelimiterPos : Integer;
-  Item : TOptionReader;
+  Index : Integer;
 begin
-  if FValue.ValueType <> TYPE_MAP then
-  begin
-    Exit(TOptionReader.Create(FPathKeyDelimiter));
+  Result := nil;
+  case FValueType of
+    TYPE_MAP :
+      Result := FMap.SearchDefault(AKey, nil);
+    TYPE_SEQUENCE :
+      if TryStrToInt(AKey, Index) and (Index >= 0) and
+        (Index < FSequence.Length) then
+        Result := FSequence.Value[Index];
   end;
+end;
 
-  StartPos := 1;
-  Item := Self;
+function TYamlFile.TOptionReader.Lookup (const APath : String) :
+  TOptionReader;
+var
+  DelimiterPos : Integer;
+  Node : TOptionReader;
+begin
+  Result := Child(APath);
+  if (Result <> nil) or (FPathKeyDelimiter = '') then
+    Exit;
+
   DelimiterPos := Pos(FPathKeyDelimiter, APath);
-
-  if DelimiterPos = 0 then
+  while DelimiterPos > 0 do
   begin
-    Exit(Item.FValue.Map.Search(APath));
+    Node := Child(Copy(APath, 1, DelimiterPos - 1));
+    if Node <> nil then
+    begin
+      Result := Node.Lookup(Copy(APath, DelimiterPos +
+        Length(FPathKeyDelimiter), MaxInt));
+      if Result <> nil then
+        Exit;
+    end;
+    DelimiterPos := Pos(FPathKeyDelimiter, APath, DelimiterPos +
+      Length(FPathKeyDelimiter));
   end;
-
-  while DelimiterPos <> 0 do
-  begin
-    Key := Copy(APath, StartPos, DelimiterPos - StartPos);
-    Item := Item.FValue.Map.Search(Key);
-    StartPos := DelimiterPos + 1;
-    DelimiterPos := Pos(FPathKeyDelimiter, APath, StartPos);
-  end;
-
-  Key := Copy(APath, StartPos, Length(APath) - StartPos + 1);
-  Result := Item.FValue.Map.Search(Key);
 end;
 
 function TYamlFile.TOptionReader.GetValue (AKey : String) : TOptionReader;
 begin
-  Result := ParsePath(AKey);
+  Result := Lookup(AKey);
+  if Result = nil then
+  begin
+    if FNone <> nil then
+      Result := FNone
+    else
+      Result := Self;
+  end;
 end;
 
 function TYamlFile.TOptionReader.ParseDateTime (AValue : String) : TDateTime;
 var
-  yy : Word;
-  mm : Word;
-  dd : Word;
-  hh : Word;
-  mn : Word;
-  sc : Word;
-begin
-  yy := StrToIntDef(Copy(AValue, 1, 4), 0);
-  mm := StrToIntDef(Copy(AValue, 6, 2), 0);
-  dd := StrToIntDef(Copy(AValue, 9, 2), 0);
-  hh := StrToIntDef(Copy(AValue, 12, 2), 0);
-  mn := StrToIntDef(Copy(AValue, 15, 2), 0);
-  sc := StrToIntDef(Copy(AValue, 18, 2), 0);
+  Position : Integer;
 
-  Result := EncodeDateTime(yy, mm, dd, hh, mn, sc, 0);
+  function Fail : EConvertError;
+  begin
+    Result := EConvertError.CreateFmt('"%s" is not a valid YAML timestamp',
+      [AValue]);
+  end;
+
+  function IsDigit : Boolean;
+  begin
+    Result := (Position <= Length(AValue)) and
+      (AValue[Position] in ['0'..'9']);
+  end;
+
+  function ReadNumber (AMinDigits, AMaxDigits : Integer) : Integer;
+  var
+    Count : Integer;
+  begin
+    Result := 0;
+    Count := 0;
+    while IsDigit and (Count < AMaxDigits) do
+    begin
+      Result := Result * 10 + Ord(AValue[Position]) - Ord('0');
+      Inc(Position);
+      Inc(Count);
+    end;
+    if Count < AMinDigits then
+      raise Fail;
+  end;
+
+  procedure Expect (AChar : Char);
+  begin
+    if (Position > Length(AValue)) or (AValue[Position] <> AChar) then
+      raise Fail;
+    Inc(Position);
+  end;
+
+  procedure SkipSpaces;
+  begin
+    while (Position <= Length(AValue)) and (AValue[Position] in [' ', #9]) do
+      Inc(Position);
+  end;
+
+var
+  Year, Month, Day, Hour, Minute, Second, MilliSecond : Integer;
+  ZoneHour, ZoneMinute, Digits, Sign : Integer;
+  Time : TDateTime;
+begin
+  AValue := Trim(AValue);
+  Position := 1;
+
+  Year := ReadNumber(4, 4);
+  Expect('-');
+  Month := ReadNumber(1, 2);
+  Expect('-');
+  Day := ReadNumber(1, 2);
+
+  if not TryEncodeDate(Year, Month, Day, Result) then
+    raise Fail;
+  if Position > Length(AValue) then
+    Exit;
+
+  if AValue[Position] in ['T', 't'] then
+    Inc(Position)
+  else if AValue[Position] in [' ', #9] then
+    SkipSpaces
+  else
+    raise Fail;
+
+  Hour := ReadNumber(1, 2);
+  Expect(':');
+  Minute := ReadNumber(2, 2);
+  Expect(':');
+  Second := ReadNumber(2, 2);
+
+  MilliSecond := 0;
+  if (Position <= Length(AValue)) and (AValue[Position] = '.') then
+  begin
+    Inc(Position);
+    Digits := 0;
+    while IsDigit do
+    begin
+      if Digits < 3 then
+        MilliSecond := MilliSecond * 10 + Ord(AValue[Position]) - Ord('0');
+      Inc(Digits);
+      Inc(Position);
+    end;
+    if Digits = 0 then
+      raise Fail;
+    while Digits < 3 do
+    begin
+      MilliSecond := MilliSecond * 10;
+      Inc(Digits);
+    end;
+  end;
+
+  if not TryEncodeTime(Hour, Minute, Second, MilliSecond, Time) then
+    raise Fail;
+  Result := Result + Time;
+
+  SkipSpaces;
+  if Position > Length(AValue) then
+    Exit;
+
+  if AValue[Position] = 'Z' then
+  begin
+    Inc(Position);
+  end else if AValue[Position] in ['+', '-'] then
+  begin
+    if AValue[Position] = '-' then
+      Sign := -1
+    else
+      Sign := 1;
+    Inc(Position);
+    ZoneHour := ReadNumber(1, 2);
+    ZoneMinute := 0;
+    if (Position <= Length(AValue)) and (AValue[Position] = ':') then
+    begin
+      Inc(Position);
+      ZoneMinute := ReadNumber(2, 2);
+    end;
+    if (ZoneHour > 23) or (ZoneMinute > 59) then
+      raise Fail;
+    Result := IncMinute(Result, -Sign * (ZoneHour * 60 + ZoneMinute));
+  end else
+    raise Fail;
+
+  if Position <= Length(AValue) then
+    raise Fail;
 end;
 
 function TYamlFile.TOptionReader.IsMap : Boolean;
 begin
-  Result := (FValue.ValueType = TYPE_MAP);
+  Result := (FValueType = TYPE_MAP);
 end;
 
 function TYamlFile.TOptionReader.IsSequence : Boolean;
 begin
-  Result := (FValue.ValueType = TYPE_SEQUENCE);
+  Result := (FValueType = TYPE_SEQUENCE);
 end;
 
 function TYamlFile.TOptionReader.IsScalar : Boolean;
 begin
-  Result := (FValue.ValueType = TYPE_SCALAR);
+  Result := (FValueType = TYPE_SCALAR);
 end;
 
 function TYamlFile.TOptionReader.AsString : String;
 begin
-  Result := FValue.Scalar;
+  if FValueType = TYPE_SCALAR then
+    Result := FScalar
+  else
+    Result := '';
 end;
 
 function TYamlFile.TOptionReader.AsInteger : Integer;
 begin
-  Result := StrToInt(FValue.Scalar);
+  Result := StrToInt(AsString);
 end;
 
 function TYamlFile.TOptionReader.AsFloat : Double;
+var
+  Text : String;
 begin
-  Result := StrToFloat(FValue.Scalar);
+  Text := LowerCase(AsString);
+  if (Text = '.inf') or (Text = '+.inf') then
+    Exit(Infinity);
+  if Text = '-.inf' then
+    Exit(NegInfinity);
+  if Text = '.nan' then
+    Exit(NaN);
+  Result := StrToFloat(Text, YamlFormatSettings);
 end;
 
 function TYamlFile.TOptionReader.AsDateTime : TDateTime;
 begin
-  Result := ParseDateTime(FValue.Scalar);
+  Result := ParseDateTime(AsString);
 end;
 
 function TYamlFile.TOptionReader.AsDate : TDate;
 begin
-  Result := DateOf(ParseDateTime(FValue.Scalar));
+  Result := DateOf(ParseDateTime(AsString));
 end;
 
 function TYamlFile.TOptionReader.AsTime : TTime;
 begin
-  Result := TimeOf(ParseDateTime(FValue.Scalar));
+  Result := TimeOf(ParseDateTime(AsString));
 end;
 
 function TYamlFile.TOptionReader.AsSequence : TSequenceEnumerator;
 begin
-  Result := TSequenceEnumerator.Create(@FValue, FPathKeyDelimiter);
+  Result := TSequenceEnumerator.Create(Self);
 end;
 
 { TYamlFile.TOptionWriter }
+
 constructor TYamlFile.TOptionWriter.Create;
 begin
-
+  inherited Create;
 end;
 
 { TYamlFile }
@@ -613,514 +830,86 @@ end;
 constructor TYamlFile.Create (APathKeyDelimiter : String);
 begin
   FPathKeyDelimiter := APathKeyDelimiter;
-  FRoot := TOptionReader.Create(FPathKeyDelimiter);
-
-  if yaml_parser_initialize(@FParser) <> ERROR_OK then
-    ;
+  FNodes := TItemsList.Create;
+  FNone := TOptionReader.Create(FPathKeyDelimiter);
+  FRoot := FNone;
 end;
 
 destructor TYamlFile.Destroy;
 begin
-  yaml_parser_delete(@FParser);
-  FreeAndNil(FRoot);
+  Clear;
+  FreeAndNil(FNodes);
+  FreeAndNil(FNone);
   inherited Destroy;
 end;
 
-procedure TYamlFile.Parse(ConfigString : String);
-const
-  {%H-}PREVIOUS_TOKEN_POSITION                                           = 0;
-  THROUGH_TWO_TOKENS_POSITION                                            = 1;
-var
-  Tokens : TItemsSequence;
-  Token : yaml_token_t;
-  CurrentFlowEntry : TItemValueType = TYPE_NONE;
-
-  { Create new ASequence item and add it to the back side }
-  procedure CreateValueAndBackPush (var ASequence : TItemsSequence; AValueType :
-    TItemValueType);
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  begin
-    ASequence.BackPush(New(PItemValue));
-    ASequence.Back^.ValueType := AValueType;
-
-    if AValueType = TYPE_SEQUENCE_ENTRY then
-    begin
-      ASequence.Back^.SequenceEntry := nil;
-    end;
-  end;
-
-  { Create new ASequence item and add it to the top }
-  procedure CreateValueAndTopPush (var ASequence : TItemsSequence; AValueType :
-    TItemValueType);
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  begin
-    ASequence.Push(New(PItemValue));
-    ASequence.Top^.ValueType := AValueType;
-  end;
-
-  { Remember current flow entry element type }
-  procedure RememberFlowEntry (AEntry : TItemValueType);
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  begin
-    CurrentFlowEntry := AEntry;
-  end;
-
-  { Process YAML tokens and create document structure }
-  procedure ProcessTokens;
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  var
-    CurrentToken : PItemValue;
-    ForwardToken : PItemValue;
-    ConfigTree : TItemsSequence;
-    AliasesMap : TItemsMap;
-
-    { Set next token from Tokens variable sequence to AToken item and also
-      return it. Remove token from sequence at end }
-    function Next(out AToken : PItemValue) : PItemValue;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AToken := Tokens.FrontPop;
-      Result := AToken;
-    end;
-
-    { Return next token from Token variable sequence only }
-    function ForwardNext : PItemValue;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := Tokens.Front;
-    end;
-
-    { Initialize AElement.Map field }
-    procedure InitializeMapElement (AElement : PItemValue);
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.ValueType := TYPE_MAP;
-      AElement^.Map := TItemsMap.Create;
-    end;
-
-    { Initialize AElement.Sequence field }
-    procedure InitializeSequenceElement (AElement : PItemValue);
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.ValueType := TYPE_SEQUENCE;
-      AElement^.Sequence := TItemsList.Create;
-    end;
-
-    { Create new ASequence element, push it and initialize }
-    procedure CreateMapElement (ASequence : TItemsSequence);
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      ASequence.Push(New(PItemValue));
-      ASequence.Top^.ValueType := TYPE_MAP;
-      ASequence.Top^.Map := TItemsMap.Create;
-    end;
-
-    { Create new ASequence element, push it and initialize }
-    procedure CreateSequenceElement (ASequence : TItemsSequence);
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      ASequence.Push(New(PItemValue));
-      ASequence.Top^.ValueType := TYPE_SEQUENCE;
-      ASequence.Top^.Sequence := TItemsList.Create;
-    end;
-
-    { Create new TOptionReader element }
-    function CreateOptionReader (AValueType : TItemValueType) : TOptionReader;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := TOptionReader.Create(FPathKeyDelimiter);
-      Result.FValue.ValueType := AValueType;
-
-      case AValueType of
-        TYPE_MAP      : InitializeMapElement(@Result.FValue);
-        TYPE_SEQUENCE : InitializeSequenceElement(@Result.FValue);
-      end;
-    end;
-
-    { Return TRUE if AElement type is TYPE_NONE }
-    function IsNone (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.ValueType = TYPE_NONE);
-    end;
-
-    { Return TRUE if AElement type is TYPE_MAP }
-    function IsMap (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.ValueType = TYPE_MAP);
-    end;
-
-    { Return TRUE if AElement type is TYPE_MAP_VALUE }
-    function IsMapValue (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.ValueType = TYPE_MAP_VALUE);
-    end;
-
-    { Return TRUE if AElement type is TYPE_SEQUENCE }
-    function IsSequence (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.ValueType = TYPE_SEQUENCE);
-    end;
-
-    { Return TRUE if AElement type is TYPE_ANCHOR }
-    function IsAnchor (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.ValueType = TYPE_ANCHOR);
-    end;
-
-    { Return TRUE if AElement type is TYPE_ALIAS }
-    function IsAlias (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.ValueType = TYPE_ALIAS);
-    end;
-
-    { Set AElement.Map[AKey] := AValue }
-    procedure CreateMapValue (AElement : PItemValue; AKey : PChar; AValue :
-      PChar); overload;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.Map.Insert(AKey, CreateOptionReader(TYPE_SCALAR));
-      AElement^.Map.Search(AKey).FValue.Scalar := AValue;
-    end;
-
-    { Set AElement.Map[AKey] := New(Map) }
-    procedure CreateMapValue (AElement : PItemValue; AKey : PChar); overload;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.Map.Insert(AKey, CreateOptionReader(TYPE_NONE));
-    end;
-
-    { Set AElement.Map[AKey] := New(Sequence) }
-    procedure CreateSequenceValue (AElement : PItemValue; AKey : PChar);
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.Map.Insert(AKey, CreateOptionReader(TYPE_NONE));
-    end;
-
-    { Store anchor key and value }
-    procedure CreateAnchorValue (AKey : PChar; AValue : PChar);
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AliasesMap.Insert(AKey, CreateOptionReader(TYPE_SCALAR));
-      AliasesMap.Search(AKey).FValue.Scalar := AValue;
-    end;
-
-    { Return Alias[Key] value }
-    function GetAliasValue (AKey : PChar) : PChar;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := AliasesMap.Search(AKey).FValue.Scalar;
-    end;
-
-    { Create new element and add it to AElement.Sequence }
-    function AddSequenceValue (AElement : PItemValue) : PItemValue; overload;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.Sequence.Append(TOptionReader.Create(FPathKeyDelimiter));
-      Result := @AElement^.Sequence.NthEntry(AElement^.Sequence.Length - 1)
-        .Value.FValue;
-    end;
-
-    { Create new element and add it to AElement.Sequence TYPE_SCALAR type and
-      AValue value }
-    function AddSequenceValue (AElement : PItemValue; AValue : PChar) :
-      PItemValue; overload;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      AElement^.Sequence.Append(TOptionReader.Create(FPathKeyDelimiter));
-      AElement^.Sequence.NthEntry(AElement^.Sequence.Length - 1).Value.FValue
-        .ValueType := TYPE_SCALAR;
-      AElement^.Sequence.NthEntry(AElement^.Sequence.Length - 1).Value.FValue
-        .Scalar := AValue;
-      Result := @AElement^.Sequence.NthEntry(AElement^.Sequence.Length - 1)
-        .Value.FValue;
-    end;
-
-    { Return TRUE if AElement sequence entry contains value }
-    function IsSequenceEntryHasValue (AElement : PItemValue) : Boolean;
-      {$IFNDEF DEBUG}inline;{$ENDIF}
-    begin
-      Result := (AElement^.SequenceEntry <> nil);
-    end;
-
-  begin
-    AliasesMap := TItemsMap.Create;
-    ConfigTree := TItemsSequence.Create;
-    ConfigTree.Push(FRoot);
-
-    Next(CurrentToken);
-    while CurrentToken <> nil do
-    begin
-      case CurrentToken^.ValueType of
-        TYPE_MAP :
-          begin
-            if IsNone(ConfigTree.Top) then
-            begin
-              InitializeMapElement(ConfigTree.Top);
-            end else
-            begin
-              CreateMapElement(ConfigTree);
-            end;
-          end;
-        TYPE_MAP_KEY :
-          begin
-            { CurrentToken  ->   NextToken   ->   NextToken
-                   ^                ^                 ^
-              TYPE_MAP_KEY    TYPE_MAP_VALUE    TYPE_SEQUENCE }
-            if IsMapValue(Next(ForwardToken)) and IsSequence(ForwardNext) then
-            begin
-              CreateSequenceValue(ConfigTree.Top, CurrentToken^.Key);
-              ConfigTree.Push(ConfigTree.Top^.Map.Search(CurrentToken^.Key));
-            end else
-            { CurrentToken  ->   NextToken   ->   NextToken
-                   ^                ^                 ^
-              TYPE_MAP_KEY    TYPE_MAP_VALUE       TYPE_MAP }
-            if IsMapValue(ForwardToken) and IsMap(ForwardNext) then
-            begin
-              CreateMapValue(ConfigTree.Top, CurrentToken^.Key);
-              ConfigTree.Push(ConfigTree.Top^.Map.Search(CurrentToken^.Key));
-            end else
-            { CurrentToken  ->   NextToken   ->   NextToken
-                   ^                ^                 ^
-              TYPE_MAP_KEY    TYPE_MAP_VALUE      TYPE_ALIAS }
-            if IsMapValue(ForwardToken) and IsAlias(ForwardNext) then
-            begin
-              CreateMapValue(ConfigTree.Top, CurrentToken^.Key,
-                GetAliasValue(Next(ForwardToken)^.AliasName));
-            end else
-            begin
-              { CurrentToken  ->   NextToken   ->   NextToken
-                     ^                ^                 ^
-                TYPE_MAP_KEY    TYPE_MAP_VALUE    TYPE_MAP_KEY }
-              CreateMapValue(ConfigTree.Top, CurrentToken^.Key,
-                ForwardToken^.Value);
-
-              { CurrentToken  ->   NextToken   ->   NextToken
-                     ^                ^                 ^
-                TYPE_MAP_KEY    TYPE_MAP_VALUE    TYPE_ANCHOR }
-              if IsAnchor(ForwardNext) then
-              begin
-                CreateAnchorValue(ForwardNext^.Anchor, ForwardToken^.Value);
-                Next(ForwardToken);
-              end;
-            end;
-          end;
-        TYPE_SEQUENCE :
-          begin
-            if IsNone(ConfigTree.Top) then
-            begin
-              InitializeSequenceElement(ConfigTree.Top);
-            end else
-            begin
-              CreateSequenceElement(ConfigTree);
-            end;
-          end;
-        TYPE_SEQUENCE_ENTRY :
-          begin
-            if IsSequenceEntryHasValue(CurrentToken) then
-            begin
-              AddSequenceValue(ConfigTree.Top, CurrentToken^.SequenceEntry);
-            end else
-            if IsAlias(ForwardNext) then
-            begin
-              AddSequenceValue(ConfigTree.Top,
-                GetAliasValue(Next(ForwardToken)^.AliasName));
-            end else
-            begin
-              ConfigTree.Push(AddSequenceValue(ConfigTree.Top));
-            end;
-          end;
-        TYPE_END_BLOCK :
-          begin
-            ConfigTree.Pop;
-          end;
-      end;
-      Next(CurrentToken);
-    end;
-
-    FreeAndNil(ConfigTree);
-    FreeAndNil(AliasesMap);
-  end;
-
-  { Return Token variable scalar value }
-  function TokenScalarValue : PChar;
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  begin
-    Result := StrCopy(StrAlloc(StrLen(PChar(Token.token.scalar.value)) + 1),
-      PChar(Token.token.scalar.value));
-  end;
-
-  { Return Token variable anchor value }
-  function TokenAnchorValue : PChar;
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  begin
-    Result := StrCopy(StrAlloc(StrLen(PChar(Token.token.anchor.value)) + 1),
-      PChar(Token.token.anchor.value));
-  end;
-
-  { Return Token variable alias value }
-  function TokenAliasValue : PChar;
-    {$IFNDEF DEBUG}inline;{$ENDIF}
-  begin
-    Result := StrCopy(StrAlloc(StrLen(PChar(Token.token.alias_param.value))
-      + 1), PChar(Token.token.alias_param.value));
-  end;
-
+function TYamlFile.CreateNode (AValueType : TItemValueType) : TOptionReader;
 begin
-  yaml_parser_set_input_string(@FParser, PByte(PChar(ConfigString)),
-    Length(ConfigString));
-
-  repeat
-
-    if yaml_parser_scan(@FParser, @Token) <> ERROR_OK then
-      ;
-
-    case Token.token_type of
-      YAML_STREAM_START_TOKEN :
-        begin
-          Tokens := TItemsSequence.Create;
-        end;
-      YAML_STREAM_END_TOKEN :
-        begin
-          ProcessTokens;
-        end;
-      YAML_KEY_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_MAP_KEY);
-        end;
-      YAML_VALUE_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_MAP_VALUE);
-        end;
-      YAML_ANCHOR_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_ANCHOR);
-          Tokens.Back^.Anchor := TokenAnchorValue;
-        end;
-      YAML_ALIAS_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_ALIAS);
-          Tokens.Back^.AliasName := TokenAliasValue;
-        end;
-      YAML_BLOCK_SEQUENCE_START_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_SEQUENCE);
-        end;
-      YAML_BLOCK_ENTRY_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_SEQUENCE_ENTRY);
-        end;
-      YAML_FLOW_ENTRY_TOKEN :
-        begin
-          if CurrentFlowEntry = TYPE_SEQUENCE_ENTRY then
-          begin
-            CreateValueAndBackPush(Tokens, CurrentFlowEntry);
-          end;
-        end;
-      YAML_FLOW_SEQUENCE_START_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_SEQUENCE);
-          CreateValueAndBackPush(Tokens, TYPE_SEQUENCE_ENTRY);
-          RememberFlowEntry(TYPE_SEQUENCE_ENTRY);
-        end;
-      YAML_BLOCK_END_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_END_BLOCK);
-        end;
-      YAML_FLOW_SEQUENCE_END_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_END_BLOCK);
-          RememberFlowEntry(TYPE_NONE);
-        end;
-      YAML_BLOCK_MAPPING_START_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_MAP);
-        end;
-      YAML_FLOW_MAPPING_START_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_MAP);
-        end;
-      YAML_FLOW_MAPPING_END_TOKEN :
-        begin
-          CreateValueAndBackPush(Tokens, TYPE_END_BLOCK);
-        end;
-      YAML_SCALAR_TOKEN :
-        begin
-          case Tokens.Back^.ValueType of
-            TYPE_MAP_KEY :
-              begin
-                Tokens.Back^.Key := TokenScalarValue;
-              end;
-            TYPE_MAP_VALUE :
-              begin
-                Tokens.Back^.Value := TokenScalarValue;
-              end;
-            TYPE_SEQUENCE_ENTRY :
-              begin
-                Tokens.Back^.SequenceEntry := TokenScalarValue;
-              end;
-            TYPE_ANCHOR :
-              begin
-                { We need back for two elements from current token position.
-                  Current token now not in the queue so we back for another one
-                  element and get the second one from end. }
-                case Tokens.Back(THROUGH_TWO_TOKENS_POSITION)^.ValueType of
-                  TYPE_MAP_VALUE :
-                    begin
-                      Tokens.Back(THROUGH_TWO_TOKENS_POSITION)^.Key :=
-                        TokenScalarValue;
-                    end;
-                  TYPE_SEQUENCE_ENTRY :
-                    begin
-                      Tokens.Back(THROUGH_TWO_TOKENS_POSITION)^.SequenceEntry :=
-                        TokenScalarValue;
-                    end;
-                end;
-              end;
-            TYPE_ALIAS :
-              begin
-                { See TYPE_ANCHOR comment }
-                Tokens.Back(THROUGH_TWO_TOKENS_POSITION)^.AliasName :=
-                  TokenAliasValue;
-              end;
-          end;
-        end;
+  Result := TOptionReader.Create(FPathKeyDelimiter);
+  try
+    Result.FNone := FNone;
+    Result.FValueType := AValueType;
+    case AValueType of
+      TYPE_MAP : Result.FMap := TItemsMap.Create;
+      TYPE_SEQUENCE : Result.FSequence := TItemsList.Create;
     end;
+    FNodes.Append(Result);
+  except
+    Result.Free;
+    raise;
+  end;
+end;
 
-    if Token.token_type <> YAML_STREAM_END_TOKEN then
-      yaml_token_delete(@Token);
+procedure TYamlFile.Clear;
+var
+  Index : Integer;
+begin
+  FRoot := FNone;
+  for Index := 0 to FNodes.Length - 1 do
+    FNodes.Value[Index].Free;
+  FNodes.Clear;
+end;
 
-  until Token.token_type = YAML_STREAM_END_TOKEN;
-
-  yaml_token_delete(@Token);
-  FreeAndNil(Tokens);
+procedure TYamlFile.Parse (ConfigString : String);
+var
+  Builder : TYamlBuilder;
+begin
+  Clear;
+  Builder := TYamlBuilder.Create(Self);
+  try
+    try
+      FRoot := Builder.Build(ConfigString);
+    except
+      Clear;
+      raise;
+    end;
+  finally
+    FreeAndNil(Builder);
+  end;
 end;
 
 function TYamlFile.GetValue (AKey : String) : TOptionReader;
 begin
-  Result := FRoot.ParsePath(AKey);
+  Result := FRoot.GetValue(AKey);
 end;
 
 function TYamlFile.IsMap : Boolean;
 begin
-  Result := (FRoot.FValue.ValueType = TYPE_MAP);
+  Result := FRoot.IsMap;
 end;
 
 function TYamlFile.IsSequence : Boolean;
 begin
-  Result := (FRoot.FValue.ValueType = TYPE_SEQUENCE);
+  Result := FRoot.IsSequence;
 end;
 
 function TYamlFile.AsSequence : TOptionReader.TSequenceEnumerator;
 begin
-  Result := TOptionReader.TSequenceEnumerator.Create(@FRoot.FValue,
-    FPathKeyDelimiter);
+  Result := FRoot.AsSequence;
 end;
 
+initialization
+  YamlFormatSettings := DefaultFormatSettings;
+  YamlFormatSettings.DecimalSeparator := '.';
+  YamlFormatSettings.ThousandSeparator := ',';
 end.
-

@@ -5,13 +5,13 @@ unit pasyamltestcase;
 interface
 
 uses
-  Classes, SysUtils, fpcunit, testregistry, pasyaml, dateutils;
+  Classes, SysUtils, fpcunit, testregistry, testhelpers, pasyaml, dateutils;
 
 type
 
   { TYamlTestCase }
 
-  TYamlTestCase = class(TTestCase)
+  TYamlTestCase = class(TLeakCheckTestCase)
   published
     procedure Test_YamlFile_CreateNewEmpty;
     procedure Test_YamlFile_ParseMap;

@@ -76,3 +76,6 @@ lib/
 
 # Application bundle for Mac OS
 *.app/
+
+# test and benchmark binaries
+/benchmarks/libpasyaml_benchmark
